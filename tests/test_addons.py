@@ -80,3 +80,62 @@ def test_an_addon_that_fails_to_import_is_left_alone(tmp_path, monkeypatch):
     found = addons.load(_host(), NAME)
     assert found.installed and not found.loaded
     assert "couldn't start" in found.note
+
+
+# -- optional hooks ------------------------------------------------------------
+
+def _frame(**kw):
+    base = {"hands": [], "handedness": [], "now": 0.0, "signs": ("shaka",),
+                "pending_sign": None, "active": True}
+    base.update(kw)
+    return addons.Frame(**base)
+
+
+def test_an_addon_without_hooks_adds_nothing(monkeypatch):
+    _install(monkeypatch, ADDON_API=addons.API, addon=_Impl)
+    found = addons.load(_host(), NAME)
+    assert addons.frame_hook(found) is None
+    assert addons.tray_items(found) == []
+    addons.close(found)                    # no-op, no error
+    assert addons.frame_hook(addons.Addon()) is None
+
+
+def test_the_frame_hook_reports_claimed_signs(monkeypatch):
+    class Hooked(_Impl):
+        def on_frame(self, frame):
+            return ["shaka"] if frame.active else []
+    _install(monkeypatch, ADDON_API=addons.API, addon=Hooked)
+    hook = addons.frame_hook(addons.load(_host(), NAME))
+    assert hook is not None
+    assert hook(_frame()) == {"shaka"}
+    assert hook(_frame(active=False)) == frozenset()
+
+
+def test_a_failing_frame_hook_switches_itself_off():
+    calls = []
+
+    def boom(frame):
+        calls.append(frame)
+        raise RuntimeError("nope")
+    hook = addons.FrameHook(boom)
+    assert hook(_frame()) == frozenset()
+    assert "nope" in hook.error
+    assert hook(_frame()) == frozenset()
+    assert len(calls) == 1                 # never called again
+
+
+def test_tray_items_and_close_are_guarded(monkeypatch):
+    closed = []
+
+    class Tray(_Impl):
+        def tray_items(self):
+            return [("End call", lambda: None), ("Broken", "not callable")]
+
+        def close(self):
+            closed.append(True)
+            raise RuntimeError("late")
+    _install(monkeypatch, ADDON_API=addons.API, addon=Tray)
+    found = addons.load(_host(), NAME)
+    assert [label for label, _ in addons.tray_items(found)] == ["End call"]
+    addons.close(found)                    # an error here must not stop quitting
+    assert closed == [True]

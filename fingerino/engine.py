@@ -21,7 +21,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from . import config, macui, settings, signs, system_actions
+from . import addons, config, macui, settings, signs, system_actions
 from .actions import Action, Registry
 from .cursor_controller import CursorController
 from .gesture_detector import GestureEngine, cursor_point
@@ -104,8 +104,11 @@ class Session:
 
     def __init__(self, options: Options, prefs: settings.Settings,
                  registry: Registry | None = None,
-                 library: signs.Library | None = None) -> None:
+                 library: signs.Library | None = None,
+                 frame_hook: Callable[[addons.Frame], frozenset[str]] | None = None) -> None:
         self.options = options
+        # Premium's per-frame hook (addons.FrameHook), or None for the free app.
+        self.frame_hook = frame_hook
         # Shared with Home too: rebinding a sign, or recording or deleting
         # one, applies on the next frame.
         self.registry = registry or Registry()
@@ -264,6 +267,21 @@ class Session:
                 trial = self._trial
                 quiet = (recorder is not None or self._held.is_set()
                          or self._record_request is not None or trial is not None)
+
+                # The add-on sees every frame and may take signs over (Friday
+                # starts a call on a long shaka). Claimed signs neither fire
+                # their bound action nor show as pending.
+                if self.frame_hook is not None:
+                    claimed = self.frame_hook(addons.Frame(
+                        hands=hands,
+                        handedness=list(result.handedness) if result else [],
+                        now=now, signs=tuple(out.signs), pending_sign=out.pending_sign,
+                        active=not quiet and not self.paused))
+                    if claimed:
+                        out.signs = [s for s in out.signs if s not in claimed]
+                        if out.pending_sign in claimed:
+                            out.pending_sign = None
+                            out.sign_progress = 0.0
 
                 # The master switch. Turning the pause *off* is never gated on
                 # the row's own toggle -- switching Hold off while paused would

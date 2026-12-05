@@ -723,6 +723,11 @@ class Shell:
         self._pause_action.triggered.connect(self.toggle_pause)
         self._preview_action = menu.addAction("Show camera preview")
         self._preview_action.triggered.connect(self.show_preview)
+        extra = addons.tray_items(self.addon)
+        if extra:
+            menu.addSeparator()
+            for label, callback in extra:
+                menu.addAction(label).triggered.connect(callback)
         menu.addSeparator()
         open_action = QAction("Open Fingerino", menu)
         open_action.triggered.connect(self.show_home)
@@ -766,7 +771,8 @@ class Shell:
                                      round(size.height() * dpr))
         # The session reads the same object Home writes, so a switch flipped
         # mid-session applies on the next frame.
-        session = Session(self.options, self.prefs, self.registry, self.library)
+        session = Session(self.options, self.prefs, self.registry, self.library,
+                          frame_hook=addons.frame_hook(self.addon))
         self.session = session
         session.hold_gestures(self.gestures_held)
         session.set_trial(self.trial)
@@ -1081,6 +1087,7 @@ class Shell:
             self._hotkey.stop()
         self._topmost.stop()
         self._premium_timer.stop()
+        addons.close(self.addon)
         self._server.close()
         if self.tray is not None:
             self.tray.hide()
